@@ -15,7 +15,7 @@ import streamlit.components.v1 as components
 # 핵심 구조:
 # 1) gTTS 제거
 # 2) requests로 Google TTS mp3를 직접 받아오기
-# 3) 단어별 mp3가 끝날 때 Tiếp 단어로 Di chuyển
+# 3) 카세트는 브라우저에서 단어별 URL을 필요할 때만 로딩
 # 4) Từ hiện tại, 뜻, 이모지를 화면에 크게 동기화 표시
 # =====================================================
 
@@ -354,7 +354,7 @@ def make_google_tts_url(text, lang="en"):
     return f"https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl={lang}&q={encoded}"
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner=False, max_entries=128, ttl=86400)
 def get_tts_mp3_bytes(text, lang="en"):
     """Google TTS mp3를 requests로 직접 받아와 st.audio에서 재생합니다."""
     clean_text = str(text).strip()
@@ -604,7 +604,8 @@ def clear_review_checkbox_keys():
 # =========================
 def audio_button(label, text, key=None, lang="en"):
     # 버튼을 한 번 더 거치지 않고 오디오 플레이어를 바로 보여줍니다.
-    direct_audio_player(text, lang=lang)
+    if st.button(label, key=key, use_container_width=True):
+        direct_audio_player(text, lang=lang)
 
 
 def html_dialogue_audio_player(label, dialogue_lines, line_pause_ms=1400, height=105):
@@ -1336,7 +1337,7 @@ def make_cassette_text(items, repeat_word=2):
     return " ".join(parts)
 
 
-def js_cassette_visual_player(items, audio_payloads, title="📼 Cassette từ vựng", height=470):
+def js_cassette_visual_player(items, repeat_word, title="📼 Cassette từ vựng", height=470):
     """
     단어별 mp3를 순서대로 재생합니다.
     각 mp3가 끝나면 Tiếp 단어로 넘어가므로 화면의 단어·뜻·이모지가 발음과 잘 맞습니다.
@@ -1344,14 +1345,14 @@ def js_cassette_visual_player(items, audio_payloads, title="📼 Cassette từ v
     player_id = "daily_cassette_" + uuid.uuid4().hex
 
     visual_items = []
-    for idx, (item, audio_b64) in enumerate(zip(items, audio_payloads), start=1):
+    for idx, item in enumerate(items, start=1):
         visual_items.append({
             "number": item.get("number", idx),
             "theme": str(item.get("theme", "")),
             "word": str(item.get("word", "")),
             "meaning": str(item.get("meaning", "")),
             "emoji": get_word_emoji(item.get("word", "")),
-            "src": "data:audio/mp3;base64," + audio_b64,
+            "src": make_google_tts_url(". ".join([str(item["word"])] * repeat_word) + "."),
         })
 
     items_json = json.dumps(visual_items, ensure_ascii=False)
@@ -1375,7 +1376,7 @@ def js_cassette_visual_player(items, audio_payloads, title="📼 Cassette từ v
                 <div id="count_{player_id}" style="font-size:13px; font-weight:900; color:#475569; background:rgba(255,255,255,.8); border:1px solid #dcfce7; border-radius:999px; padding:7px 12px;">1 / {len(visual_items)}</div>
             </div>
 
-            <audio id="audio_{player_id}" preload="auto" style="width:100%; margin:6px 0 14px 0;"></audio>
+            <audio id="audio_{player_id}" preload="none" style="width:100%; margin:6px 0 14px 0;"></audio>
 
             <div style="display:grid; grid-template-columns:1fr; gap:12px;">
                 <div style="
@@ -1460,6 +1461,7 @@ def js_cassette_visual_player(items, audio_payloads, title="📼 Cassette từ v
             playBtn_{player_id}.textContent = "⏸ 멈춤";
             statusEl_{player_id}.textContent = "Từ hiện tại: " + items_{player_id}[currentIndex_{player_id}].word;
             audio_{player_id}.play().catch(() => {{
+                isPlayingList_{player_id} = false;
                 statusEl_{player_id}.textContent = "Trình duyệt đã chặn tự động phát. Hãy nhấn nút phát thêm một lần nữa.";
                 playBtn_{player_id}.textContent = "▶️ 재생";
             }});
@@ -1477,7 +1479,7 @@ def js_cassette_visual_player(items, audio_payloads, title="📼 Cassette từ v
             isFinished_{player_id} = false;
             audio_{player_id}.pause();
             currentIndex_{player_id} = Math.max(0, Math.min(idx, items_{player_id}.length - 1));
-            loadCurrent_{player_id}();
+            setCurrent_{player_id}(currentIndex_{player_id});
             if (autoPlay) {{
                 playCurrent_{player_id}();
             }} else {{
@@ -1486,7 +1488,7 @@ def js_cassette_visual_player(items, audio_payloads, title="📼 Cassette từ v
             }}
         }}
 
-        loadCurrent_{player_id}();
+        setCurrent_{player_id}(0);
 
         playBtn_{player_id}.addEventListener("click", function() {{
             if (isPlayingList_{player_id}) {{
@@ -1508,6 +1510,11 @@ def js_cassette_visual_player(items, audio_payloads, title="📼 Cassette từ v
             moveTo_{player_id}(currentIndex_{player_id} + 1, false);
         }});
 
+        audio_{player_id}.addEventListener("error", function() {{
+            isPlayingList_{player_id} = false;
+            playBtn_{player_id}.textContent = "▶️ Thử lại";
+            statusEl_{player_id}.textContent = "Không tải được âm thanh. Hãy thử lại hoặc nghe từng từ.";
+        }});
         audio_{player_id}.addEventListener("ended", function() {{
             if (!isPlayingList_{player_id}) return;
             if (currentIndex_{player_id} < items_{player_id}.length - 1) {{
@@ -1543,27 +1550,9 @@ def show_cassette_audio(items, title):
     else:
         button_label = "🎧 Nghe tất cả từ trong chủ đề"
 
-    if st.button(button_label, key=f"visual_cassette_{title}", use_container_width=True):
-        try:
-            with st.spinner("Đang tạo âm thanh cassette cho từng từ. Lần đầu có thể mất một chút thời gian."):
-                audio_payloads = []
-                for item in items:
-                    word = str(item["word"]).strip()
-                    tts_text = ". ".join([word] * repeat_word) + "."
-                    audio_bytes = get_tts_mp3_bytes(tts_text, lang="en")
-                    audio_payloads.append(base64.b64encode(audio_bytes).decode("utf-8"))
-
-            js_cassette_visual_player(
-                items=items,
-                audio_payloads=audio_payloads,
-                title="🎧 Tất cả từ Nghe" if title == "Tất cả từ" else "🎧 Nghe từ",
-                height=470
-            )
-        except Exception as e:
-            st.error("Không tạo được âm thanh cassette. Hãy kiểm tra requirements.txt có requests hay chưa.")
-            st.caption(f"Chi tiết lỗi: {e}")
-
-
+    if not items:
+        return
+    js_cassette_visual_player(items, repeat_word, title=button_label, height=470)
 
 
 def show_all_cassette_tab():
@@ -1800,27 +1789,19 @@ def show_unknown_words_tab():
 # 탭 구성
 # =========================
 tab_names = list(word_themes.keys()) + ["🎧 Tất cả từ Nghe", "⭐ Muốn ôn tập"]
-tabs = st.tabs(tab_names)
-
-for tab, theme_name in zip(tabs[:-2], word_themes.keys()):
-    with tab:
-        theme_words = word_themes[theme_name]
-
-        st.markdown(
-            f"""
-            <div class="theme-header">
-                <div class="theme-title">{theme_name}</div>
-                <div class="theme-desc">{len(theme_words)} từ hằng ngày. Hãy nghe và học.</div>
-            </div>
-            """,
-            unsafe_allow_html=True
-        )
-
-        show_cassette_player(theme_words, theme_name)
-        show_word_cards(theme_words, theme_name)
-
-with tabs[-2]:
+selected = st.radio("Chọn chủ đề", tab_names, horizontal=True, key="active_theme")
+if selected in word_themes:
+    theme_name = selected
+    theme_words = word_themes[theme_name]
+    st.markdown(f"""
+        <div class="theme-header">
+            <div class="theme-title">{theme_name}</div>
+            <div class="theme-desc">{len(theme_words)} từ hằng ngày. Hãy nghe và học.</div>
+        </div>
+        """, unsafe_allow_html=True)
+    show_cassette_player(theme_words, theme_name)
+    show_word_cards(theme_words, theme_name)
+elif selected == tab_names[-2]:
     show_all_cassette_tab()
-
-with tabs[-1]:
+else:
     show_unknown_words_tab()
