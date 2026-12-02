@@ -408,19 +408,15 @@ def play_audio_block(text, label="🔊 Nghe", show_link=True, key=None):
 
 
 def direct_audio_player(text, show_link=True, lang="en"):
-    """단어 카드용: 오디오 플레이어를 바로 보여줍니다."""
+    """Show native audio controls immediately; fetch audio on playback."""
     text = str(text).strip()
     if not text:
         return
-
-    try:
-        audio_bytes = get_tts_mp3_bytes(text, lang=lang)
-        st.audio(audio_bytes, format="audio/mp3")
-    except Exception as e:
-        st.error("Không tạo được tệp âm thanh.")
-        st.caption(f"Chi tiết lỗi: {e}")
-        if show_link:
-            st.link_button("🔊 Nghe trong cửa sổ mới", make_google_tts_url(text, lang=lang), use_container_width=True)
+    url = html.escape(make_google_tts_url(text, lang=lang), quote=True)
+    st.markdown(
+        f'<audio controls preload="none" src="{url}" style="width:100%;height:42px;"></audio>',
+        unsafe_allow_html=True,
+    )
 
 
 def get_word_emoji(word):
@@ -603,15 +599,13 @@ def clear_review_checkbox_keys():
 # 단어·대화 오디오
 # =========================
 def audio_button(label, text, key=None, lang="en"):
-    # 버튼을 한 번 더 거치지 않고 오디오 플레이어를 바로 보여줍니다.
-    if st.button(label, key=key, use_container_width=True):
-        direct_audio_player(text, lang=lang)
+    direct_audio_player(text, lang=lang)
 
 
 def html_dialogue_audio_player(label, dialogue_lines, line_pause_ms=1400, height=105):
     # 기존 함수 이름은 유지하되, 내부는 안정적인 st.audio 방식으로 바꿉니다.
     dialogue_text = make_dialogue_tts_text(dialogue_lines)
-    play_audio_block(dialogue_text, label=label, key="dialogue_" + hashlib.md5(dialogue_text.encode("utf-8")).hexdigest())
+    direct_audio_player(dialogue_text, lang="en")
 
 
 # =========================
@@ -1597,17 +1591,15 @@ def show_dialogue(theme_name):
     )
 
     dialogue_text = make_dialogue_tts_text(dialogue)
-    dialogue_audio_bytes = make_tts_audio(dialogue_text)
-
-    safe_file_name = re.sub(r"[^a-zA-Z0-9가-힣_]+", "_", theme_name)
-
-    st.download_button(
-        label="⬇️ Tải tệp nghe hội thoại",
-        data=dialogue_audio_bytes,
-        file_name=f"{safe_file_name}_dialogue.mp3",
-        mime="audio/mp3",
-        key=f"{theme_name}_dialogue_download"
-    )
+    if st.button("⬇️ Chuẩn bị tệp nghe hội thoại", key=f"{theme_name}_prepare_download"):
+        try:
+            dialogue_audio_bytes = make_tts_audio(dialogue_text)
+            safe_file_name = re.sub(r"[^a-zA-Z0-9_]+", "_", theme_name)
+            st.download_button("⬇️ Tải tệp nghe hội thoại", data=dialogue_audio_bytes,
+                file_name=f"{safe_file_name}_dialogue.mp3", mime="audio/mp3",
+                key=f"{theme_name}_dialogue_download")
+        except Exception as e:
+            st.error(f"Không tải được âm thanh: {e}")
 
 
 # =========================
