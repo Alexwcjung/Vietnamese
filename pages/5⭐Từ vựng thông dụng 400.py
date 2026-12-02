@@ -591,13 +591,30 @@ def clear_review_checkbox_keys():
 # 단어·대화 오디오
 # =========================
 def audio_button(label, text, key=None, lang="en"):
-    direct_audio_player(text, lang=lang)
+    payload = json.dumps(str(text), ensure_ascii=False).replace("<", "\\u003c")
+    locale = "vi-VN" if lang == "vi" else "en-US"
+    components.html(f"""
+    <button id="speak" style="width:100%;height:44px;border:1px solid #bbf7d0;border-radius:16px;background:#f0fdf4;font-weight:800;font-size:16px;cursor:pointer">{html.escape(label)}</button>
+    <div id="status" style="font:11px Arial;color:#475569"></div>
+    <script>
+    document.getElementById('speak').onclick = () => {{
+      const status = document.getElementById('status');
+      if (!window.speechSynthesis) {{ status.textContent='Trình duyệt không hỗ trợ âm thanh'; return; }}
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance({payload});
+      u.lang = '{locale}'; u.rate = 0.9;
+      const voices = speechSynthesis.getVoices();
+      const voice = voices.find(v => v.lang.toLowerCase() === u.lang.toLowerCase()) || voices.find(v => v.lang.toLowerCase().startsWith(u.lang.slice(0,2)));
+      if (voice) u.voice = voice;
+      u.onstart = () => status.textContent='';
+      u.onerror = e => status.textContent='Không phát được: '+e.error;
+      speechSynthesis.speak(u);
+    }};
+    </script>""", height=65)
 
 
 def html_dialogue_audio_player(label, dialogue_lines, line_pause_ms=1400, height=105):
-    # 기존 함수 이름은 유지하되, 내부는 안정적인 st.audio 방식으로 바꿉니다.
-    dialogue_text = make_dialogue_tts_text(dialogue_lines)
-    direct_audio_player(dialogue_text, lang="en")
+    audio_button(label, make_dialogue_tts_text(dialogue_lines))
 
 
 # =========================
@@ -1338,7 +1355,7 @@ def js_cassette_visual_player(items, repeat_word, title="📼 Cassette từ vự
             "word": str(item.get("word", "")),
             "meaning": str(item.get("meaning", "")),
             "emoji": get_word_emoji(item.get("word", "")),
-            "src": make_google_tts_url(". ".join([str(item["word"])] * repeat_word) + "."),
+            
         })
 
     items_json = json.dumps(visual_items, ensure_ascii=False)
@@ -1382,7 +1399,7 @@ def js_cassette_visual_player(items, repeat_word, title="📼 Cassette từ vự
                 </div>
 
                 <div style="display:grid; grid-template-columns:1fr; gap:8px;">
-                    <button id="play_{player_id}" style="min-height:38px; border-radius:13px; border:1px solid #86efac; background:linear-gradient(135deg,#dcfce7,#dbeafe); font-size:13px; font-weight:900; cursor:pointer; box-shadow:0 3px 9px rgba(15,23,42,0.08);">▶️ 재생</button>
+                    <button id="play_{player_id}" style="min-height:38px; border-radius:13px; border:1px solid #86efac; background:linear-gradient(135deg,#dcfce7,#dbeafe); font-size:13px; font-weight:900; cursor:pointer; box-shadow:0 3px 9px rgba(15,23,42,0.08);">▶ Phát</button>
                 </div>
                 <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
                     <button id="prev_{player_id}" style="min-height:38px; border-radius:13px; border:1px solid #cbd5e1; background:#f8fafc; color:#334155; font-size:13px; font-weight:900; cursor:pointer;">⏮ Trước</button>
@@ -1430,59 +1447,49 @@ def js_cassette_visual_player(items, repeat_word, title="📼 Cassette từ vự
             barEl_{player_id}.style.width = percent + "%";
         }}
 
-        function loadCurrent_{player_id}() {{
-            const it = items_{player_id}[currentIndex_{player_id}];
-            setCurrent_{player_id}(currentIndex_{player_id});
-            if (audio_{player_id}.src !== it.src) {{
-                audio_{player_id}.src = it.src;
-                audio_{player_id}.load();
-            }}
-        }}
-
+        let generation_{player_id} = 0;
+        let utterance_{player_id} = null;
         function playCurrent_{player_id}() {{
             if (!items_{player_id}.length) return;
+            if (!window.speechSynthesis) {{ statusEl_{player_id}.textContent = "Trình duyệt không hỗ trợ âm thanh"; return; }}
+            const token = ++generation_{player_id};
+            speechSynthesis.cancel();
             isPlayingList_{player_id} = true;
             isFinished_{player_id} = false;
-            loadCurrent_{player_id}();
-            playBtn_{player_id}.textContent = "⏸ 멈춤";
-            statusEl_{player_id}.textContent = "Từ hiện tại: " + items_{player_id}[currentIndex_{player_id}].word;
-            audio_{player_id}.play().catch(() => {{
-                if ("speechSynthesis" in window) {{
-                    const utterance = new SpeechSynthesisUtterance(Array({repeat_word}).fill(items_{player_id}[currentIndex_{player_id}].word).join(". "));
-                    utterance.lang = "en-US";
-                    utterance.onend = () => audio_{player_id}.dispatchEvent(new Event("ended"));
-                    utterance.onerror = () => pauseCurrent_{player_id}();
-                    isPlayingList_{player_id} = true;
-                    window.speechSynthesis.speak(utterance);
-                    return;
-                }}
-                isPlayingList_{player_id} = false;
-                statusEl_{player_id}.textContent = "Trình duyệt đã chặn tự động phát. Hãy nhấn nút phát thêm một lần nữa.";
-                playBtn_{player_id}.textContent = "▶️ 재생";
-            }});
+            setCurrent_{player_id}(currentIndex_{player_id});
+            playBtn_{player_id}.textContent = "⏸ Tạm dừng";
+            statusEl_{player_id}.textContent = "Đang phát";
+            let remaining = {repeat_word};
+            function speakOne() {{
+                if (token !== generation_{player_id} || !isPlayingList_{player_id}) return;
+                const u = new SpeechSynthesisUtterance(items_{player_id}[currentIndex_{player_id}].word);
+                utterance_{player_id} = u;
+                u.lang = "en-US"; u.rate = 0.85;
+                const voice = speechSynthesis.getVoices().find(v => v.lang === "en-US");
+                if (voice) u.voice = voice;
+                u.onend = () => {{
+                    if (token !== generation_{player_id} || !isPlayingList_{player_id}) return;
+                    if (--remaining > 0) setTimeout(speakOne, 350);
+                    else setTimeout(() => {{ if (token === generation_{player_id} && isPlayingList_{player_id}) audio_{player_id}.dispatchEvent(new Event("ended")); }}, 650);
+                }};
+                u.onerror = e => {{ if (token === generation_{player_id}) {{ pauseCurrent_{player_id}(); statusEl_{player_id}.textContent = "Không phát được: " + e.error; }} }};
+                speechSynthesis.speak(u);
+            }}
+            speakOne();
         }}
-
         function pauseCurrent_{player_id}() {{
+            ++generation_{player_id};
             isPlayingList_{player_id} = false;
-            if ("speechSynthesis" in window) window.speechSynthesis.cancel();
-            audio_{player_id}.pause();
-            playBtn_{player_id}.textContent = "▶️ 이어 Nghe";
+            if (window.speechSynthesis) speechSynthesis.cancel();
+            playBtn_{player_id}.textContent = "▶ Tiếp tục";
             statusEl_{player_id}.textContent = "Tạm dừng";
         }}
-
         function moveTo_{player_id}(idx, autoPlay=false) {{
-            isPlayingList_{player_id} = autoPlay;
+            pauseCurrent_{player_id}();
             isFinished_{player_id} = false;
-            if ("speechSynthesis" in window) window.speechSynthesis.cancel();
-            audio_{player_id}.pause();
-            currentIndex_{player_id} = Math.max(0, Math.min(idx, items_{player_id}.length - 1));
-            setCurrent_{player_id}(currentIndex_{player_id});
-            if (autoPlay) {{
-                playCurrent_{player_id}();
-            }} else {{
-                playBtn_{player_id}.textContent = "▶️ 재생";
-                statusEl_{player_id}.textContent = "Từ đã chọn: " + items_{player_id}[currentIndex_{player_id}].word;
-            }}
+            setCurrent_{player_id}(idx);
+            if (autoPlay) playCurrent_{player_id}();
+            else playBtn_{player_id}.textContent = "▶ Phát";
         }}
 
         setCurrent_{player_id}(0);
@@ -1550,7 +1557,7 @@ def show_cassette_audio(items, title):
 
     if not items:
         return
-    js_cassette_visual_player(items, repeat_word, title=button_label, height=470)
+    js_cassette_visual_player(items, repeat_word, title=button_label, height=510)
 
 
 def show_all_cassette_tab():
