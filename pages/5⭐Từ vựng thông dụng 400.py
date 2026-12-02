@@ -354,25 +354,18 @@ def make_google_tts_url(text, lang="en"):
     return f"https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl={lang}&q={encoded}"
 
 
-@st.cache_data(show_spinner=False, max_entries=128, ttl=86400)
+@st.cache_data(show_spinner=False, max_entries=1024, ttl=86400)
 def get_tts_mp3_bytes(text, lang="en"):
     """Google TTS mp3를 requests로 직접 받아와 st.audio에서 재생합니다."""
     clean_text = str(text).strip()
     if not clean_text:
         clean_text = "Hello"
 
-    url = make_google_tts_url(clean_text, lang=lang)
-    headers = {
-        "User-Agent": "Mozilla/5.0",
-        "Referer": "https://translate.google.com/",
-    }
-    response = requests.get(url, headers=headers, timeout=12)
-    response.raise_for_status()
-
-    audio_bytes = response.content
-    if not audio_bytes or len(audio_bytes) < 500:
-        raise ValueError("Tệp âm thanh trống.")
-    return audio_bytes
+    from gtts import gTTS
+    from io import BytesIO
+    buffer = BytesIO()
+    gTTS(text=clean_text, lang=lang, timeout=10).write_to_fp(buffer)
+    return buffer.getvalue()
 
 
 def make_tts_audio(text, lang="en", tld="com"):
@@ -412,11 +405,10 @@ def direct_audio_player(text, show_link=True, lang="en"):
     text = str(text).strip()
     if not text:
         return
-    url = html.escape(make_google_tts_url(text, lang=lang), quote=True)
-    st.markdown(
-        f'<audio controls preload="none" src="{url}" style="width:100%;height:42px;"></audio>',
-        unsafe_allow_html=True,
-    )
+    try:
+        st.audio(get_tts_mp3_bytes(text, lang=lang), format="audio/mp3")
+    except Exception as e:
+        st.warning(f"Không tải được âm thanh: {e}")
 
 
 def get_word_emoji(word):
@@ -1455,6 +1447,15 @@ def js_cassette_visual_player(items, repeat_word, title="📼 Cassette từ vự
             playBtn_{player_id}.textContent = "⏸ 멈춤";
             statusEl_{player_id}.textContent = "Từ hiện tại: " + items_{player_id}[currentIndex_{player_id}].word;
             audio_{player_id}.play().catch(() => {{
+                if ("speechSynthesis" in window) {{
+                    const utterance = new SpeechSynthesisUtterance(Array({repeat_word}).fill(items_{player_id}[currentIndex_{player_id}].word).join(". "));
+                    utterance.lang = "en-US";
+                    utterance.onend = () => audio_{player_id}.dispatchEvent(new Event("ended"));
+                    utterance.onerror = () => pauseCurrent_{player_id}();
+                    isPlayingList_{player_id} = true;
+                    window.speechSynthesis.speak(utterance);
+                    return;
+                }}
                 isPlayingList_{player_id} = false;
                 statusEl_{player_id}.textContent = "Trình duyệt đã chặn tự động phát. Hãy nhấn nút phát thêm một lần nữa.";
                 playBtn_{player_id}.textContent = "▶️ 재생";
@@ -1463,6 +1464,7 @@ def js_cassette_visual_player(items, repeat_word, title="📼 Cassette từ vự
 
         function pauseCurrent_{player_id}() {{
             isPlayingList_{player_id} = false;
+            if ("speechSynthesis" in window) window.speechSynthesis.cancel();
             audio_{player_id}.pause();
             playBtn_{player_id}.textContent = "▶️ 이어 Nghe";
             statusEl_{player_id}.textContent = "Tạm dừng";
@@ -1471,6 +1473,7 @@ def js_cassette_visual_player(items, repeat_word, title="📼 Cassette từ vự
         function moveTo_{player_id}(idx, autoPlay=false) {{
             isPlayingList_{player_id} = autoPlay;
             isFinished_{player_id} = false;
+            if ("speechSynthesis" in window) window.speechSynthesis.cancel();
             audio_{player_id}.pause();
             currentIndex_{player_id} = Math.max(0, Math.min(idx, items_{player_id}.length - 1));
             setCurrent_{player_id}(currentIndex_{player_id});
@@ -1505,6 +1508,7 @@ def js_cassette_visual_player(items, repeat_word, title="📼 Cassette từ vự
         }});
 
         audio_{player_id}.addEventListener("error", function() {{
+            if ("speechSynthesis" in window) return;
             isPlayingList_{player_id} = false;
             playBtn_{player_id}.textContent = "▶️ Thử lại";
             statusEl_{player_id}.textContent = "Không tải được âm thanh. Hãy thử lại hoặc nghe từng từ.";
